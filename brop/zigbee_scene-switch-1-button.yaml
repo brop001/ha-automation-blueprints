@@ -1,0 +1,82 @@
+blueprint:
+  name: "Zigbee Scene Switch 1 button"
+  description: >
+    MQTT device-trigger blueprint for a 1-button scene switch via Zigbee2MQTT.
+    Select any MQTT device. Supports single, double and hold actions.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/zigbee_scene-switch-1-button.yaml
+
+  input:
+    device:
+      name: MQTT device
+      description: Select any device provided by the MQTT integration.
+      selector:
+        device:
+          filter:
+            - integration: mqtt
+          multiple: false
+
+    b1_single:
+      name: Button 1 Single
+      description: Action for button 1 single.
+      default: []
+      selector:
+        action: {}
+
+    b1_double:
+      name: Button 1 Double
+      description: Action for button 1 double.
+      default: []
+      selector:
+        action: {}
+
+    b1_hold:
+      name: Button 1 Hold
+      description: Action for button 1 hold.
+      default: []
+      selector:
+        action: {}
+
+mode: parallel
+max: 20
+
+triggers:
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 1_single
+    id: b1_single
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 1_double
+    id: b1_double
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 1_hold
+    id: b1_hold
+
+conditions: []
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: b1_single
+        sequence: !input b1_single
+
+      - conditions:
+          - condition: trigger
+            id: b1_double
+        sequence: !input b1_double
+
+      - conditions:
+          - condition: trigger
+            id: b1_hold
+        sequence: !input b1_hold

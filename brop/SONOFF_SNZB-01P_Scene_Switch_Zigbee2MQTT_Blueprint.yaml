@@ -1,0 +1,77 @@
+blueprint:
+  name: "SONOFF SNZB-01P Scene Switch"
+  description: >
+    MQTT device-trigger blueprint for the SONOFF SNZB-01P via Zigbee2MQTT.
+    Supports single, double and long press actions.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/SONOFF_SNZB-01P_Scene_Switch_Zigbee2MQTT_Blueprint.yaml
+
+  input:
+    device:
+      name: MQTT device
+      description: Select the SNZB-01P MQTT device.
+      selector:
+        device:
+          filter:
+            - integration: mqtt
+          multiple: false
+
+    single:
+      name: Single Press
+      default: []
+      selector:
+        action: {}
+
+    double:
+      name: Double Press
+      default: []
+      selector:
+        action: {}
+
+    long:
+      name: Long Press
+      default: []
+      selector:
+        action: {}
+
+mode: parallel
+max: 20
+
+triggers:
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: single
+    id: single
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: double
+    id: double
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: long
+    id: long
+
+conditions: []
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: single
+        sequence: !input single
+      - conditions:
+          - condition: trigger
+            id: double
+        sequence: !input double
+      - conditions:
+          - condition: trigger
+            id: long
+        sequence: !input long

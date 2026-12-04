@@ -1,0 +1,240 @@
+blueprint:
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/Motion_Light_Dim_Off_Zigbee2MQTT_SN_ZB03_Clear_Fix.yaml
+  name: Motion Light - Day Night Midnight (Zigbee2MQTT)
+  description: >
+    Controls a light from one or more motion sensors, including sensors
+    provided by Zigbee2MQTT. Uses Home Assistant motion binary_sensor entities
+    rather than ZHA-specific triggers. Any sensor being ON
+    means motion is active. The dim timer starts when motion is detected.
+    After the dim delay, the light dims to the configured dim factor of the
+    current period brightness. If motion is still active at that point, it
+    waits until all sensors are OFF and then dims immediately. New motion
+    restores the current period brightness. Manually turning the light off
+    stops the automation.
+  domain: automation
+
+  input:
+    motion_sensors:
+      name: Motion sensors
+      description: >
+        Select one or more Home Assistant motion binary_sensors. This works
+        with motion sensors from Zigbee2MQTT as well as other integrations.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: binary_sensor
+
+    light:
+      name: Light
+      selector:
+        entity:
+          filter:
+            - domain: light
+
+    day_start:
+      name: Day start
+      description: Time helper defining when Day starts.
+      selector:
+        entity:
+          filter:
+            - domain: input_datetime
+
+    night_start:
+      name: Night start
+      description: Time helper defining when Night starts.
+      selector:
+        entity:
+          filter:
+            - domain: input_datetime
+
+    midnight_start:
+      name: Midnight start
+      description: Time helper defining when Midnight starts.
+      selector:
+        entity:
+          filter:
+            - domain: input_datetime
+
+    day_brightness:
+      name: Day brightness
+      selector:
+        entity:
+          filter:
+            - domain: input_number
+
+    night_brightness:
+      name: Night brightness
+      selector:
+        entity:
+          filter:
+            - domain: input_number
+
+    midnight_brightness:
+      name: Midnight brightness
+      selector:
+        entity:
+          filter:
+            - domain: input_number
+
+    dim_factor:
+      name: Dim factor
+      description: Percentage of the current period brightness used when dimming.
+      default: 25
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+          mode: slider
+
+    sensor_cooldown:
+      name: Assumed sensor cooldown
+      description: >
+        Assumed maximum sensor cooldown. This is NOT added to dim_delay;
+        it is only used as a sanity check.
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 300
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+
+    dim_delay:
+      name: Dim after
+      description: Time from motion detection until dimming.
+      default: 120
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+
+    wait_after_dim:
+      name: Wait after dimming
+      description: Time to wait after dimming before turning the light off.
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 600
+          step: 1
+          unit_of_measurement: seconds
+          mode: box
+
+mode: restart
+max_exceeded: silent
+
+trigger:
+  - platform: state
+    entity_id: !input motion_sensors
+    to: "on"
+    id: motion
+
+  - platform: state
+    entity_id: !input light
+    to: "off"
+    id: light_off
+
+action:
+  - variables:
+      motion_sensors: !input motion_sensors
+      sensor_cooldown: !input sensor_cooldown
+      dim_delay: !input dim_delay
+      dim_factor: !input dim_factor
+
+      day_start: !input day_start
+      night_start: !input night_start
+      midnight_start: !input midnight_start
+      day_brightness: !input day_brightness
+      night_brightness: !input night_brightness
+      midnight_brightness: !input midnight_brightness
+
+      normal_brightness: >-
+        {% set t = now().strftime('%H:%M:%S') %}
+        {% set day = states(day_start) %}
+        {% set night = states(night_start) %}
+        {% set midnight = states(midnight_start) %}
+        {% if day <= night %}
+          {% if t >= day and t < night %}
+            {{ states(day_brightness) | float(100) }}
+          {% elif t >= night and t < midnight %}
+            {{ states(night_brightness) | float(60) }}
+          {% else %}
+            {{ states(midnight_brightness) | float(20) }}
+          {% endif %}
+        {% else %}
+          {% if t >= day or t < night %}
+            {{ states(day_brightness) | float(100) }}
+          {% elif t >= night and t < midnight %}
+            {{ states(night_brightness) | float(60) }}
+          {% else %}
+            {{ states(midnight_brightness) | float(20) }}
+          {% endif %}
+        {% endif %}
+
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: light_off
+        sequence:
+          - stop: "Light was turned off."
+
+      - conditions:
+          - condition: trigger
+            id: motion
+        sequence:
+          - service: light.turn_on
+            target:
+              entity_id: !input light
+            data:
+              brightness_pct: "{{ normal_brightness | float(100) | round(0) | int }}"
+
+          # dim_delay starts at the motion trigger.
+          - delay:
+              seconds: !input dim_delay
+
+          # If any sensor is still ON, wait until ALL sensors are OFF.
+          # If all are already OFF, this completes immediately.
+            # Wait for the SNZB-03's actual Clear/off state. The sensor
+            # may intentionally delay Clear until its no-motion timeout expires.
+          - wait_template: >
+              {{ expand(motion_sensors)
+                 | selectattr('state', 'eq', 'on')
+                 | list
+                 | count == 0 }}
+
+            continue_on_timeout: false
+          - condition: state
+            entity_id: !input light
+            state: "on"
+
+          # Dim to dim_factor % of the current period brightness.
+          - service: light.turn_on
+            target:
+              entity_id: !input light
+            data:
+              brightness_pct: >
+                {{ ((normal_brightness | float(100))
+                    * (dim_factor | float(25)) / 100)
+                    | round(0) | int }}
+              transition: 1
+
+          # Any new motion restarts the automation and restores normal brightness.
+          - delay:
+              seconds: !input wait_after_dim
+
+          - condition: state
+            entity_id: !input light
+            state: "on"
+
+          - service: light.turn_off
+            target:
+              entity_id: !input light
+            data:
+              transition: 1

@@ -1,0 +1,80 @@
+blueprint:
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/chameleon_button_clicks.yaml
+  name: Chameleon Button - Clicks
+  description: >
+    Create automations for a Chameleon physical button.
+    Supports single click, double click and long press.
+    The Chameleon integration detects 1 = pressed and 0 = released.
+  domain: automation
+
+  input:
+    button:
+      name: Chameleon button
+      description: Select the Chameleon button entity.
+      selector:
+        entity:
+          filter:
+            - domain: button
+
+    single_click:
+      name: Single click
+      description: Actions to run on a single click.
+      default: []
+      selector:
+        action: {}
+
+    double_click:
+      name: Double click
+      description: Actions to run on a double click.
+      default: []
+      selector:
+        action: {}
+
+    long_press:
+      name: Long press
+      description: Actions to run after a long press is released.
+      default: []
+      selector:
+        action: {}
+
+mode: restart
+max_exceeded: silent
+
+trigger:
+  - platform: event
+    event_type: chameleon_button_event
+    event_data:
+      entity_id: !input button
+      type: single_click
+    id: single_click
+
+  - platform: event
+    event_type: chameleon_button_event
+    event_data:
+      entity_id: !input button
+      type: double_click
+    id: double_click
+
+  - platform: event
+    event_type: chameleon_button_event
+    event_data:
+      entity_id: !input button
+      type: long_press
+    id: long_press
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: single_click
+        sequence: !input single_click
+
+      - conditions:
+          - condition: trigger
+            id: double_click
+        sequence: !input double_click
+
+      - conditions:
+          - condition: trigger
+            id: long_press
+        sequence: !input long_press

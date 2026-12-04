@@ -1,0 +1,220 @@
+blueprint:
+  name: "Zigbee Scene Switch 4 button"
+  description: >
+    MQTT device-trigger blueprint for the Tuya TS0044 scene switch via
+    Zigbee2MQTT. Select any MQTT device. Supports single, double and hold
+    actions for every button.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/zigbee_scene-switch-4-button.yaml
+
+  input:
+    device:
+      name: MQTT device
+      description: Select any device provided by the MQTT integration.
+      selector:
+        device:
+          filter:
+            - integration: mqtt
+          multiple: false
+    b1_single:
+      name: Button 1 Single
+      description: Action for button 1 single.
+      default: []
+      selector:
+        action: {}
+    b1_double:
+      name: Button 1 Double
+      description: Action for button 1 double.
+      default: []
+      selector:
+        action: {}
+    b1_hold:
+      name: Button 1 Hold
+      description: Action for button 1 hold.
+      default: []
+      selector:
+        action: {}
+    b2_single:
+      name: Button 2 Single
+      description: Action for button 2 single.
+      default: []
+      selector:
+        action: {}
+    b2_double:
+      name: Button 2 Double
+      description: Action for button 2 double.
+      default: []
+      selector:
+        action: {}
+    b2_hold:
+      name: Button 2 Hold
+      description: Action for button 2 hold.
+      default: []
+      selector:
+        action: {}
+    b3_single:
+      name: Button 3 Single
+      description: Action for button 3 single.
+      default: []
+      selector:
+        action: {}
+    b3_double:
+      name: Button 3 Double
+      description: Action for button 3 double.
+      default: []
+      selector:
+        action: {}
+    b3_hold:
+      name: Button 3 Hold
+      description: Action for button 3 hold.
+      default: []
+      selector:
+        action: {}
+    b4_single:
+      name: Button 4 Single
+      description: Action for button 4 single.
+      default: []
+      selector:
+        action: {}
+    b4_double:
+      name: Button 4 Double
+      description: Action for button 4 double.
+      default: []
+      selector:
+        action: {}
+    b4_hold:
+      name: Button 4 Hold
+      description: Action for button 4 hold.
+      default: []
+      selector:
+        action: {}
+
+mode: parallel
+max: 20
+
+triggers:
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 1_single
+    id: b1_single
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 1_double
+    id: b1_double
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 1_hold
+    id: b1_hold
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 2_single
+    id: b2_single
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 2_double
+    id: b2_double
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 2_hold
+    id: b2_hold
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 3_single
+    id: b3_single
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 3_double
+    id: b3_double
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 3_hold
+    id: b3_hold
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 4_single
+    id: b4_single
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 4_double
+    id: b4_double
+  - trigger: device
+    domain: mqtt
+    device_id: !input device
+    type: action
+    subtype: 4_hold
+    id: b4_hold
+
+conditions: []
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: b1_single
+        sequence: !input b1_single
+      - conditions:
+          - condition: trigger
+            id: b1_double
+        sequence: !input b1_double
+      - conditions:
+          - condition: trigger
+            id: b1_hold
+        sequence: !input b1_hold
+      - conditions:
+          - condition: trigger
+            id: b2_single
+        sequence: !input b2_single
+      - conditions:
+          - condition: trigger
+            id: b2_double
+        sequence: !input b2_double
+      - conditions:
+          - condition: trigger
+            id: b2_hold
+        sequence: !input b2_hold
+      - conditions:
+          - condition: trigger
+            id: b3_single
+        sequence: !input b3_single
+      - conditions:
+          - condition: trigger
+            id: b3_double
+        sequence: !input b3_double
+      - conditions:
+          - condition: trigger
+            id: b3_hold
+        sequence: !input b3_hold
+      - conditions:
+          - condition: trigger
+            id: b4_single
+        sequence: !input b4_single
+      - conditions:
+          - condition: trigger
+            id: b4_double
+        sequence: !input b4_double
+      - conditions:
+          - condition: trigger
+            id: b4_hold
+        sequence: !input b4_hold

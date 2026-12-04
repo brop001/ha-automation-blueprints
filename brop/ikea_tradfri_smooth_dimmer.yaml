@@ -1,0 +1,252 @@
+blueprint:
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/ikea_tradfri_smooth_dimmer.yaml
+  name: IKEA TRADFRI E1743 - Smooth Dimming (ZHA)
+  description: >
+    Control an IKEA TRADFRI E1743 two-button switch through ZHA.
+
+    Upper short press: turn on at remembered brightness.
+    Lower short press: turn off.
+    Upper hold: smoothly dim up.
+    Lower hold: smoothly dim down.
+    Release: stop dimming.
+
+  domain: automation
+
+  input:
+    remote:
+      name: TRADFRI switch
+      description: IKEA TRADFRI E1743 switch connected through ZHA.
+      selector:
+        device:
+          filter:
+            - integration: zha
+              manufacturer: IKEA of Sweden
+              model: TRADFRI on/off switch
+
+    light:
+      name: Light
+      description: Light controlled by the switch.
+      selector:
+        entity:
+          domain: light
+
+    brightness_memory:
+      name: Brightness memory
+      description: Number helper used to remember the last brightness.
+      selector:
+        entity:
+          domain: input_number
+
+    brightness_step:
+      name: Brightness step
+      description: Brightness change on every dimming step.
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: slider
+          unit_of_measurement: "%"
+
+    min_brightness:
+      name: Minimum brightness
+      description: Minimum brightness percentage allowed while dimming down.
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          mode: slider
+          unit_of_measurement: "%"
+
+    step_delay:
+      name: Dimming speed
+      description: Delay between brightness changes.
+      default: 100
+      selector:
+        number:
+          min: 50
+          max: 500
+          step: 10
+          mode: slider
+          unit_of_measurement: ms
+
+trigger:
+  - platform: event
+    event_type: zha_event
+    event_data:
+      device_id: !input remote
+
+condition: []
+
+action:
+  - variables:
+      memory_entity: !input brightness_memory
+      light_entity: !input light
+      min_brightness: !input min_brightness
+      brightness_step: !input brightness_step
+
+  - choose:
+
+      # ==========================================
+      # UPPER SHORT PRESS - TURN ON
+      # ==========================================
+      - conditions:
+          - condition: template
+            value_template: >
+              {{ trigger.event.data.cluster_id == 6
+                 and trigger.event.data.command == 'on' }}
+        sequence:
+          - service: light.turn_on
+            target:
+              entity_id: "{{ light_entity }}"
+            data:
+              brightness_pct: >
+                {{ states(memory_entity) | int(100) }}
+
+      # ==========================================
+      # LOWER SHORT PRESS - TURN OFF
+      # ==========================================
+      - conditions:
+          - condition: template
+            value_template: >
+              {{ trigger.event.data.cluster_id == 6
+                 and trigger.event.data.command == 'off' }}
+        sequence:
+          - service: light.turn_off
+            target:
+              entity_id: "{{ light_entity }}"
+
+      # ==========================================
+      # UPPER HOLD - DIM UP
+      # ==========================================
+      - conditions:
+          - condition: template
+            value_template: >
+              {{ trigger.event.data.cluster_id == 8
+                 and trigger.event.data.command == 'move_with_on_off' }}
+        sequence:
+
+          - repeat:
+              count: 600
+              sequence:
+
+                # Listen for release before the next step
+                - wait_for_trigger:
+                    - platform: event
+                      event_type: zha_event
+                      event_data:
+                        device_id: !input remote
+                        cluster_id: 8
+                        endpoint_id: 1
+                        command: stop_with_on_off
+                  timeout:
+                    milliseconds: !input step_delay
+                  continue_on_timeout: true
+
+                # Release detected -> terminate this run
+                - if:
+                    - condition: template
+                      value_template: "{{ wait.trigger is not none }}"
+                  then:
+                    - stop: "TRADFRI button released"
+
+                # Increase brightness
+                - service: light.turn_on
+                  target:
+                    entity_id: "{{ light_entity }}"
+                  data:
+                    brightness_step_pct: !input brightness_step
+
+                # Save actual brightness
+                - service: input_number.set_value
+                  target:
+                    entity_id: "{{ memory_entity }}"
+                  data:
+                    value: >
+                      {% set b = state_attr(light_entity, 'brightness') %}
+                      {% if b is not none %}
+                        {{ ((b / 255) * 100) | round(0) }}
+                      {% else %}
+                        {{ states(memory_entity) | int(100) }}
+                      {% endif %}
+
+      # ==========================================
+      # LOWER HOLD - DIM DOWN
+      # ==========================================
+      - conditions:
+          - condition: template
+            value_template: >
+              {{ trigger.event.data.cluster_id == 8
+                 and trigger.event.data.command == 'move' }}
+        sequence:
+
+          - repeat:
+              count: 600
+              sequence:
+
+                # Listen for release before the next step
+                - wait_for_trigger:
+                    - platform: event
+                      event_type: zha_event
+                      event_data:
+                        device_id: !input remote
+                        cluster_id: 8
+                        endpoint_id: 1
+                        command: stop_with_on_off
+                  timeout:
+                    milliseconds: !input step_delay
+                  continue_on_timeout: true
+
+                # Release detected -> terminate this run
+                - if:
+                    - condition: template
+                      value_template: "{{ wait.trigger is not none }}"
+                  then:
+                    - stop: "TRADFRI button released"
+
+                # Decrease brightness, but never below the configured minimum.
+                - variables:
+                    current_brightness_pct: >
+                      {% set b = state_attr(light_entity, 'brightness') %}
+                      {% if b is not none %}
+                        {{ ((b / 255) * 100) }}
+                      {% else %}
+                        {{ states(memory_entity) | float(100) }}
+                      {% endif %}
+                    next_brightness_pct: >
+                      {{ [((current_brightness_pct | float) - (brightness_step | float)), (min_brightness | float)] | max }}
+
+                - service: light.turn_on
+                  target:
+                    entity_id: "{{ light_entity }}"
+                  data:
+                    brightness_pct: "{{ next_brightness_pct | round(0) | int }}"
+
+                # Save actual brightness
+                - service: input_number.set_value
+                  target:
+                    entity_id: "{{ memory_entity }}"
+                  data:
+                    value: >
+                      {% set b = state_attr(light_entity, 'brightness') %}
+                      {% if b is not none %}
+                        {{ ((b / 255) * 100) | round(0) }}
+                      {% else %}
+                        {{ states(memory_entity) | int(1) }}
+                      {% endif %}
+
+      # ==========================================
+      # RELEASE
+      # ==========================================
+      - conditions:
+          - condition: template
+            value_template: >
+              {{ trigger.event.data.cluster_id == 8
+                 and trigger.event.data.command == 'stop_with_on_off' }}
+        sequence: []
+
+mode: restart
+max_exceeded: silent

@@ -1,0 +1,117 @@
+blueprint:
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/motion_light_simple_timer.yaml
+  name: Motion Light - Simple Timer
+  description: >
+    Turn a non-dimmable light on when motion is detected. Optionally only
+    operate after sunset. Keep it on for the configured time after the latest
+    motion detection. Every new motion detection resets the timer. Manually
+    turning the light off stops the automation.
+  domain: automation
+
+  input:
+    motion_sensor:
+      name: Motion sensor
+      description: Motion sensor that triggers the light.
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+              device_class: motion
+
+    light:
+      name: Light
+      description: Non-dimmable light controlled by this automation.
+      selector:
+        entity:
+          filter:
+            - domain: light
+
+    light_on_time:
+      name: Light on time
+      description: Time the light stays on after the latest motion detection.
+      default:
+        minutes: 2
+      selector:
+        duration:
+          enable_day: false
+          enable_millisecond: false
+
+    only_after_sunset:
+      name: Only turn on after sunset
+      description: >
+        When enabled, motion will turn the light on only after sunset.
+        If the light is already on, the timer behavior is unchanged.
+      default: false
+      selector:
+        boolean: {}
+
+mode: restart
+max_exceeded: silent
+
+trigger:
+  - platform: state
+    entity_id: !input motion_sensor
+    to: "on"
+    id: motion
+
+  - platform: state
+    entity_id: !input light
+    to: "off"
+    id: manual_off
+
+action:
+  - variables:
+      only_after_sunset: !input only_after_sunset
+
+  - choose:
+      # Manually turning the light off cancels/stops the automation.
+      - conditions:
+          - condition: trigger
+            id: manual_off
+        sequence:
+          - stop: "Light was manually turned off."
+
+      - conditions:
+          - condition: trigger
+            id: motion
+        sequence:
+          - choose:
+              # Only turn on after sunset when the option is enabled.
+              - conditions:
+                  - condition: template
+                    value_template: "{{ not (not only_after_sunset) }}"
+                  - condition: sun
+                    after: sunset
+                sequence:
+                  - service: light.turn_on
+                    target:
+                      entity_id: !input light
+
+                  - delay: !input light_on_time
+
+                  - condition: state
+                    entity_id: !input light
+                    state: "on"
+
+                  - service: light.turn_off
+                    target:
+                      entity_id: !input light
+
+              # Option disabled: normal behavior.
+              - conditions:
+                  - condition: template
+                    value_template: "{{ not only_after_sunset }}"
+                sequence:
+                  - service: light.turn_on
+                    target:
+                      entity_id: !input light
+
+                  - delay: !input light_on_time
+
+                  - condition: state
+                    entity_id: !input light
+                    state: "on"
+
+                  - service: light.turn_off
+                    target:
+                      entity_id: !input light

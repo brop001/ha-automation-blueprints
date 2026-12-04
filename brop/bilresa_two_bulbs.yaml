@@ -1,0 +1,221 @@
+blueprint:
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/bilresa_two_bulbs.yaml
+  name: IKEA BILRESA – kétizzós állólámpa (Matter távirányító)
+  description: >-
+    A kerék egyszeri megnyomása együtt kapcsolja a két izzót, a dupla kattintás
+    felváltva csak az egyiket hagyja égve. A három tekerési mód a fényerő,
+    a szín és a jelenet. Az alsó gomb választ csatornát, a LED jelzi a módot.
+    A fényerő (1–100%) és a szín csak a világító izzókat érinti.
+  domain: automation
+  input:
+    button_1:
+      name: Button 1 – 1. LED, jobbra
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_2:
+      name: Button 2 – 1. LED, balra
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_3:
+      name: Button 3 – 1. LED, kattintás
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_4:
+      name: Button 4 – 2. LED, jobbra
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_5:
+      name: Button 5 – 2. LED, balra
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_6:
+      name: Button 6 – 2. LED, kattintás
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_7:
+      name: Button 7 – 3. LED, jobbra
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_8:
+      name: Button 8 – 3. LED, balra
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    button_9:
+      name: Button 9 – 3. LED, kattintás
+      selector:
+        entity:
+          filter: [{domain: event, integration: matter}]
+    bulb_one:
+      name: Első izzó
+      selector:
+        entity:
+          filter: [{domain: light}]
+    bulb_two:
+      name: Második izzó
+      selector:
+        entity:
+          filter: [{domain: light}]
+    memory:
+      name: A távirányító memóriája
+      description: Hozz létre ehhez az automatizmushoz egy külön Szöveg segédet, legalább 100 karakteres maximális hosszal. Kezdetben hagyd üresen.
+      selector:
+        entity:
+          filter: [{domain: input_text}]
+    presets:
+      name: Jelenetek a kívánt sorrendben
+      description: Jobbra előre, balra vissza léptet. Üres listával a harmadik mód nem végez műveletet.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter: [{domain: scene}]
+
+mode: queued
+max: 100
+triggers:
+  - trigger: state
+    entity_id: !input button_1
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch1_right
+  - trigger: state
+    entity_id: !input button_2
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch1_left
+  - trigger: state
+    entity_id: !input button_3
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch1_press
+  - trigger: state
+    entity_id: !input button_4
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch2_right
+  - trigger: state
+    entity_id: !input button_5
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch2_left
+  - trigger: state
+    entity_id: !input button_6
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch2_press
+  - trigger: state
+    entity_id: !input button_7
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch3_right
+  - trigger: state
+    entity_id: !input button_8
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch3_left
+  - trigger: state
+    entity_id: !input button_9
+    not_from: 'unavailable'
+    not_to: ['unknown', 'unavailable']
+    id: ch3_press
+variables:
+  first: !input bulb_one
+  second: !input bulb_two
+  memory_id: !input memory
+  scenes: !input presets
+  kind: "{{ trigger.to_state.attributes.get('event_type') or '' if trigger.to_state is not none else '' }}"
+  count: >-
+    {{ trigger.to_state.attributes.get('totalNumberOfPressesCounted',
+       trigger.to_state.attributes.get('total_number_of_presses_counted', 0)) | int(0)
+       if kind == 'multi_press_complete'
+       else (kind[12:] | int(0) if kind.startswith('multi_press_') else 0) }}
+  press: "{{ trigger.id.endswith('_press') }}"
+  delta: "{{ -count if trigger.id.endswith('_left') else count }}"
+conditions:
+  - condition: template
+    value_template: >-
+      {{ first != second and trigger.from_state is not none and trigger.to_state is not none
+         and trigger.from_state.state != trigger.to_state.state and count > 0
+         and (not press or count in [1, 2]) }}
+actions:
+  - variables:
+      raw: "{{ states(memory_id)[2:] | from_json({}) }}"
+      lit: "{{ [first, second] | select('is_state', 'on') | list }}"
+  - variables:
+      mem: "{{ raw if raw is mapping else {} }}"
+  - choose:
+      - conditions: "{{ press and count == 1 }}"
+        sequence:
+          - action: "{{ 'light.turn_off' if is_state(first, 'on') or is_state(second, 'on') else 'light.turn_on' }}"
+            target:
+              entity_id: [!input bulb_one, !input bulb_two]
+      - conditions: "{{ press and count == 2 }}"
+        sequence:
+          - variables:
+              use_second: "{{ is_state(first, 'on') and not is_state(second, 'on') }}"
+          - action: light.turn_off
+            target:
+              entity_id: "{{ first if use_second else second }}"
+          - action: light.turn_on
+            target:
+              entity_id: "{{ second if use_second else first }}"
+      - conditions: "{{ not press and trigger.id.startswith('ch1_') and lit | length > 0 }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ lit }}"
+            data:
+              brightness_pct: >-
+                {% set current = (state_attr(lit[0], 'brightness') | int(1) * 100 / 255) | round | int %}
+                {{ [[current + delta * 5, 1] | max, 100] | min }}
+      - conditions: "{{ not press and trigger.id.startswith('ch2_') and lit | length > 0 }}"
+        sequence:
+          - variables:
+              next_color: "{{ ((mem.color if mem.get('color', -1) >= 0 else (-1 if delta > 0 else 0)) + delta) % 18 }}"
+          - if: "{{ next_color < 12 }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lit }}"
+                data:
+                  hs_color: "{{ [next_color * 30, 100] }}"
+            else:
+              - repeat:
+                  for_each: "{{ lit }}"
+                  sequence:
+                    - variables:
+                        warm: "{{ state_attr(repeat.item, 'min_color_temp_kelvin') | int(2700) }}"
+                        cool: "{{ state_attr(repeat.item, 'max_color_temp_kelvin') | int(6500) }}"
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ repeat.item }}"
+                      data:
+                        color_temp_kelvin: "{{ (cool + (warm - cool) * (next_color - 12) / 5) | round(0) | int }}"
+          - action: input_text.set_value
+            target:
+              entity_id: !input memory
+            data:
+              value: "B:{{ dict(mem, color=next_color) | to_json }}"
+      - conditions: "{{ not press and trigger.id.startswith('ch3_') and scenes | length > 0 }}"
+        sequence:
+          - variables:
+              previous_scene: "{{ mem.get('scene', -1) | int(-1) }}"
+          - variables:
+              next_scene: "{{ ((previous_scene if previous_scene >= 0 else (-1 if delta > 0 else 0)) + delta) % (scenes | length) }}"
+          - action: scene.turn_on
+            target:
+              entity_id: "{{ scenes[next_scene] }}"
+          - action: input_text.set_value
+            target:
+              entity_id: !input memory
+            data:
+              value: "B:{{ dict(mem, scene=next_scene) | to_json }}"
+
