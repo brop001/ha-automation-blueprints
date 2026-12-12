@@ -88,8 +88,10 @@ actions:
   - variables:
       mem: "{{ raw if raw is mapping else {} }}"
   - variables:
-      # A régi skála 30°-os RGB-lépései és fehér fokozatai minden hatodik új pozíciónak felelnek meg.
-      position: "{{ mem.get('tone', 6 * (mem.get('color', -1) | int(-1))) | int(-1) }}"
+      # A korábbi 31 fehér fokozatot 121 fokozatra képezzük át, az RGB változatlan.
+      position: >-
+        {% set old = mem.get('tone', 6 * (mem.get('color', -1) | int(-1))) | int(-1) %}
+        {{ mem.get('tone_fine', old if old < 72 else 72 + (old - 72) * 4) | int(-1) }}
   - choose:
       - conditions: "{{ kind == 'press' }}"
         sequence:
@@ -126,11 +128,11 @@ actions:
             target:
               entity_id: !input memory
             data:
-              value: "B:{{ dict(tone=position, scene=mem.get('scene', -1), b=next_level, m=mask, t=stamp) | to_json }}"
+              value: "B:{{ dict(tone_fine=position, scene=mem.get('scene', -1), b=next_level, m=mask, t=stamp) | to_json }}"
       - conditions: "{{ kind in ['rotate_up', 'rotate_down'] and trigger.id == 'channel_2' and lit | length > 0 }}"
         sequence:
           - variables:
-              next_color: "{{ ((position if position >= 0 else (-1 if delta > 0 else 0)) + delta) % 103 }}"
+              next_color: "{{ ((position if position >= 0 else (-1 if delta > 0 else 0)) + delta) % 193 }}"
           - if: "{{ next_color < 72 }}"
             then:
               - action: light.turn_on
@@ -149,12 +151,12 @@ actions:
                       target:
                         entity_id: "{{ repeat.item }}"
                       data:
-                        color_temp_kelvin: "{{ (cool + (warm - cool) * (next_color - 72) / 30) | round(0) | int }}"
+                        color_temp_kelvin: "{{ (cool + (warm - cool) * (next_color - 72) / 120) | round(0) | int }}"
           - action: input_text.set_value
             target:
               entity_id: !input memory
             data:
-              value: "B:{{ dict(mem, tone=next_color) | to_json }}"
+              value: "B:{{ dict(mem, tone_fine=next_color) | to_json }}"
       - conditions: "{{ kind in ['rotate_up', 'rotate_down'] and trigger.id == 'channel_3' and scenes | length > 0 }}"
         sequence:
           - variables:
