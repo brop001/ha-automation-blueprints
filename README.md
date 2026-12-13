@@ -12,7 +12,6 @@
 - [Motion Light - Day Night Midnight (Zigbee2MQTT)](brop/Motion_Light_Dim_Off_Zigbee2MQTT_SN_ZB03_Clear_Fix.yaml)
 - [SONOFF SNZB-01P Scene Switch](brop/SONOFF_SNZB-01P_Scene_Switch_Zigbee2MQTT_Blueprint.yaml)
 - [IKEA BILRESA – kétizzós állólámpa (HACS · IKEA BILRESA)](brop/bilresa_two_bulbs_v2.yaml)
-- [Motion Light - Day Night Midnight](brop/motion_light_dim_off.yaml)
 - [Motion Light - Simple Timer](brop/motion_light_simple_timer.yaml)
 - [Zigbee Scene Switch 1 button](brop/zigbee_scene-switch-1-button.yaml)
 - [Zigbee Scene Switch 2 button](brop/zigbee_scene-switch-2-button.yaml)
