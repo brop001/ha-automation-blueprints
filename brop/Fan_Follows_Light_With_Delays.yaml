@@ -1,0 +1,75 @@
+blueprint:
+  name: Fan Follows Light with Delays
+  description: >
+    Starts a fan after the selected light has been continuously on for the start
+    delay. The fan keeps running while the light is on and stops after the light
+    has been continuously off for the run-on delay. If the light comes back on,
+    the run-on countdown is cancelled.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/Fan_Follows_Light_With_Delays.yaml
+  input:
+    light_entity:
+      name: Light
+      selector:
+        entity:
+          filter:
+            - domain: light
+    fan_entity:
+      name: Fan
+      selector:
+        entity:
+          filter:
+            - domain: fan
+    start_delay:
+      name: Fan start delay
+      description: How long the light must stay on before the fan starts.
+      default:
+        minutes: 2
+      selector:
+        duration:
+    run_on_delay:
+      name: Fan run-on delay
+      description: How long the light must stay off before the fan stops.
+      default:
+        minutes: 5
+      selector:
+        duration:
+
+mode: queued
+
+trigger:
+  - platform: state
+    entity_id: !input light_entity
+    to: "on"
+    for: !input start_delay
+    id: start_fan
+  - platform: state
+    entity_id: !input light_entity
+    to: "off"
+    for: !input run_on_delay
+    id: stop_fan
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: start_fan
+          - condition: state
+            entity_id: !input light_entity
+            state: "on"
+            for: !input start_delay
+        sequence:
+          - service: fan.turn_on
+            target:
+              entity_id: !input fan_entity
+      - conditions:
+          - condition: trigger
+            id: stop_fan
+          - condition: state
+            entity_id: !input light_entity
+            state: "off"
+            for: !input run_on_delay
+        sequence:
+          - service: fan.turn_off
+            target:
+              entity_id: !input fan_entity
