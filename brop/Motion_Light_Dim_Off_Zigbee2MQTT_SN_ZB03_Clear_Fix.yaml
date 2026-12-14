@@ -10,7 +10,10 @@ blueprint:
     current period brightness. If motion is still active at that point, it
     waits until all sensors are OFF and then dims immediately. New motion
     restores the current period brightness. Manually turning the light off
-    stops the automation.
+    stops the automation. An optional Sleep Mode helper blocks new light
+    activations while the household is asleep. An optional illuminance sensor
+    limits activation to the configured lux level and can turn on the light
+    when the room is occupied and gets darker.
   domain: automation
 
   input:
@@ -31,6 +34,37 @@ blueprint:
         entity:
           filter:
             - domain: light
+
+    sleep_mode:
+      name: Sleep Mode helper
+      description: Choose the toggle that is on when the household is asleep. Leave blank to skip this check.
+      default: ''
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+
+    illuminance_sensor:
+      name: Illuminance sensor
+      description: Select an ambient light sensor reporting in lux. Leave blank to skip illuminance checks.
+      default: ''
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: illuminance
+
+    lux_limit:
+      name: Maximum illuminance
+      description: Motion can turn on an off light at or below this limit. A missing sensor reading blocks activation.
+      default: 50
+      selector:
+        number:
+          min: 0
+          max: 200000
+          step: 0.1
+          unit_of_measurement: lx
+          mode: box
 
     day_start:
       name: Day start
@@ -130,6 +164,15 @@ blueprint:
 mode: restart
 max_exceeded: silent
 
+trigger_variables:
+  illuminance_sensor: !input illuminance_sensor
+  lux_limit: !input lux_limit
+
+variables:
+  illuminance_sensor: !input illuminance_sensor
+  lux_limit: !input lux_limit
+  sleep_mode: !input sleep_mode
+
 trigger:
   - platform: state
     entity_id: !input motion_sensors
@@ -140,6 +183,52 @@ trigger:
     entity_id: !input light
     to: "off"
     id: light_off
+
+  - platform: template
+    value_template: >-
+      {% set lux = states(illuminance_sensor) | float(none) if illuminance_sensor else none %}
+      {{ lux is not none and 0 <= lux < lux_limit }}
+    id: lux_below
+
+# Keep manual shutoff and retriggers for an already-on light independent
+# of the gate for new activations.
+condition:
+  - condition: or
+    conditions:
+      - condition: trigger
+        id: light_off
+      - condition: and
+        conditions:
+          - condition: trigger
+            id: motion
+          - condition: state
+            entity_id: !input light
+            state: "on"
+      - condition: and
+        conditions:
+          - condition: state
+            entity_id: !input light
+            state: "off"
+          - condition: template
+            value_template: "{{ not sleep_mode or is_state(sleep_mode, 'off') }}"
+          - condition: or
+            conditions:
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: motion
+                  - condition: template
+                    value_template: >-
+                      {% set lux = states(illuminance_sensor) | float(none) if illuminance_sensor else none %}
+                      {{ not illuminance_sensor or (lux is not none and 0 <= lux <= lux_limit) }}
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: lux_below
+                  - condition: state
+                    entity_id: !input motion_sensors
+                    match: any
+                    state: "on"
 
 action:
   - variables:
@@ -187,7 +276,9 @@ action:
 
       - conditions:
           - condition: trigger
-            id: motion
+            id:
+              - motion
+              - lux_below
         sequence:
           - service: light.turn_on
             target:
@@ -195,7 +286,7 @@ action:
             data:
               brightness_pct: "{{ normal_brightness | float(100) | round(0) | int }}"
 
-          # dim_delay starts at the motion trigger.
+          # dim_delay starts at the motion or lux trigger.
           - delay:
               seconds: !input dim_delay
 
