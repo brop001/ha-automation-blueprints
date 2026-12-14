@@ -10,8 +10,8 @@ blueprint:
     current period brightness. If motion is still active at that point, it
     waits until all sensors are OFF and then dims immediately. New motion
     restores the current period brightness. Manually turning the light off
-    stops the automation. An optional Sleep Mode helper blocks new light
-    activations while the household is asleep. An optional illuminance sensor
+    stops the automation. An optional Sleep Mode helper selects midnight
+    brightness at any hour while the household is asleep. An optional illuminance sensor
     limits activation to the configured lux level and can turn on the light
     when the room is occupied and gets darker.
   domain: automation
@@ -37,7 +37,7 @@ blueprint:
 
     sleep_mode:
       name: Sleep Mode helper
-      description: Choose the toggle that is on when the household is asleep. Leave blank to skip this check.
+      description: When this toggle is on, use midnight brightness at any hour. Leave blank to use the normal schedule.
       default: ''
       selector:
         entity:
@@ -209,8 +209,6 @@ condition:
           - condition: state
             entity_id: !input light
             state: "off"
-          - condition: template
-            value_template: "{{ not sleep_mode or is_state(sleep_mode, 'off') }}"
           - condition: or
             conditions:
               - condition: and
@@ -249,7 +247,9 @@ action:
         {% set day = states(day_start) %}
         {% set night = states(night_start) %}
         {% set midnight = states(midnight_start) %}
-        {% if day <= night %}
+        {% if sleep_mode and is_state(sleep_mode, 'on') %}
+          {{ states(midnight_brightness) | float(20) }}
+        {% elif day <= night %}
           {% if t >= day and t < night %}
             {{ states(day_brightness) | float(100) }}
           {% elif t >= night and t < midnight %}
