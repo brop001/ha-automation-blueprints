@@ -12,6 +12,8 @@ blueprint:
     restores the current period brightness. Manually turning the light off
     stops the automation. An off light only turns on when Sleep Mode is off
     and ambient illuminance is at or below the configured lux limit.
+    If the room is already occupied, a lux reading crossing below the limit
+    can also turn on the light.
   domain: automation
 
   input:
@@ -171,30 +173,55 @@ trigger:
     to: "off"
     id: light_off
 
-# Gate new activations before restart mode can cancel an active timer.
-# An already-on light keeps its motion, dimming, and shutoff behavior.
+  - platform: numeric_state
+    entity_id: !input illuminance_sensor
+    below: !input lux_limit
+    id: lux_below
+
+# Keep manual shutoff and retriggers for an already-on light independent
+# of the gate for new activations.
 condition:
   - condition: or
     conditions:
       - condition: trigger
         id: light_off
-      - condition: state
-        entity_id: !input light
-        state: "on"
+      - condition: and
+        conditions:
+          - condition: trigger
+            id: motion
+          - condition: state
+            entity_id: !input light
+            state: "on"
       - condition: and
         conditions:
           - condition: state
+            entity_id: !input light
+            state: "off"
+          - condition: state
             entity_id: !input sleep_mode
             state: "off"
-          # Require a valid reading before checking the inclusive upper limit.
-          - condition: numeric_state
-            entity_id: !input illuminance_sensor
-            above: -1
-          - condition: not
+          - condition: or
             conditions:
-              - condition: numeric_state
-                entity_id: !input illuminance_sensor
-                above: !input lux_limit
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: motion
+                  - condition: numeric_state
+                    entity_id: !input illuminance_sensor
+                    above: -1
+                  - condition: not
+                    conditions:
+                      - condition: numeric_state
+                        entity_id: !input illuminance_sensor
+                        above: !input lux_limit
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: lux_below
+                  - condition: state
+                    entity_id: !input motion_sensors
+                    match: any
+                    state: "on"
 
 action:
   - variables:
@@ -242,7 +269,9 @@ action:
 
       - conditions:
           - condition: trigger
-            id: motion
+            id:
+              - motion
+              - lux_below
         sequence:
           - service: light.turn_on
             target:
@@ -250,7 +279,7 @@ action:
             data:
               brightness_pct: "{{ normal_brightness | float(100) | round(0) | int }}"
 
-          # dim_delay starts at the motion trigger.
+          # dim_delay starts at the motion or lux trigger.
           - delay:
               seconds: !input dim_delay
 
