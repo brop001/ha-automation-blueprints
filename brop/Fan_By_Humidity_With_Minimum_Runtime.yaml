@@ -1,0 +1,138 @@
+blueprint:
+  name: Fan by Humidity with Minimum Runtime
+  description: >
+    Starts a fan after humidity stays above the threshold for the confirmation
+    period. Stops it after humidity stays below the same threshold for that
+    period and the fan has completed its minimum runtime. A reading at the
+    threshold leaves the fan in its current state.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/Fan_By_Humidity_With_Minimum_Runtime.yaml
+  homeassistant:
+    min_version: "2026.7.0"
+  input:
+    humidity_source:
+      name: Humidity source
+      description: A humidity sensor or a thermostat that reports current humidity.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: humidity
+            - domain: climate
+    fan_entity:
+      name: Fan
+      selector:
+        entity:
+          filter:
+            - domain: fan
+    humidity_limit:
+      name: Relative humidity threshold
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 0.1
+          unit_of_measurement: "%"
+          mode: box
+    confirmation_time:
+      name: Threshold confirmation time
+      default:
+        seconds: 5
+      selector:
+        duration:
+    minimum_runtime:
+      name: Minimum fan runtime
+      default: 300
+      selector:
+        number:
+          min: 0
+          max: 7200
+          step: 1
+          unit_of_measurement: s
+          mode: box
+
+mode: restart
+
+variables:
+  humidity_source: !input humidity_source
+  humidity_limit: !input humidity_limit
+  fan_entity: !input fan_entity
+  minimum_runtime: !input minimum_runtime
+
+triggers:
+  - trigger: humidity.crossed_threshold
+    id: humid
+    target:
+      entity_id: !input humidity_source
+    options:
+      threshold:
+        type: above
+        value:
+          number: !input humidity_limit
+      for: !input confirmation_time
+  - trigger: humidity.crossed_threshold
+    id: dry
+    target:
+      entity_id: !input humidity_source
+    options:
+      threshold:
+        type: below
+        value:
+          number: !input humidity_limit
+      for: !input confirmation_time
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: humid
+          - condition: state
+            entity_id: !input fan_entity
+            state: "off"
+        sequence:
+          - action: fan.turn_on
+            target:
+              entity_id: !input fan_entity
+
+      - conditions:
+          - condition: trigger
+            id: dry
+          - condition: state
+            entity_id: !input fan_entity
+            state: "on"
+        sequence:
+          - variables:
+              seconds_remaining: >-
+                {% set elapsed = (now() - states[fan_entity].last_changed).total_seconds() %}
+                {{ ([0, minimum_runtime - elapsed] | max) | round(3, 'ceil') }}
+          - if:
+              - condition: template
+                value_template: "{{ seconds_remaining > 0 }}"
+            then:
+              # A humidity rebound or a lost reading invalidates the pending shutoff.
+              - wait_template: >-
+                  {% set reading = state_attr(humidity_source, 'current_humidity')
+                     if humidity_source.startswith('climate.') else states(humidity_source) %}
+                  {% set humidity = reading | float(none) %}
+                  {{ humidity is none or humidity >= humidity_limit }}
+                timeout:
+                  seconds: "{{ seconds_remaining }}"
+              - condition: template
+                value_template: "{{ not wait.completed }}"
+          - condition: state
+            entity_id: !input fan_entity
+            state: "on"
+            for:
+              seconds: !input minimum_runtime
+          - condition: humidity.is_value
+            target:
+              entity_id: !input humidity_source
+            options:
+              threshold:
+                type: below
+                value:
+                  number: !input humidity_limit
+          - action: fan.turn_off
+            target:
+              entity_id: !input fan_entity
