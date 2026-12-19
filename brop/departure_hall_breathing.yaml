@@ -1,0 +1,29 @@
+blueprint:
+  name: Departure Hall Breathing
+  description: Pulse a dimmable light through brightness steps during departure.
+  domain: script
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/departure_hall_breathing.yaml
+  input:
+    hall_light:
+      name: Breathing light
+      selector:
+        entity:
+          filter:
+            - domain: light
+
+mode: restart
+
+sequence:
+  - repeat:
+      count: 15
+      sequence:
+        - repeat:
+            for_each: [15, 30, 50, 70, 50, 30]
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: !input hall_light
+                data:
+                  brightness_pct: "{{ repeat.item }}"
+              - delay:
+                  milliseconds: 650
