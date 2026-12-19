@@ -1,0 +1,180 @@
+blueprint:
+  name: Leaving the House
+  description: >
+    Set Away mode, activate an all-lights-off scene, signal departure with a
+    breathing light, lock the door after it closes, and arm the alarm after
+    the departure delay unless the entrance opens again.
+  domain: script
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/leaving_the_house.yaml
+  input:
+    away_mode:
+      name: Away Mode helper
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    departure_pending:
+      name: Departure Pending helper
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    all_lights_off_scene:
+      name: All lights off scene
+      description: Maintain the departure light list in this scene.
+      selector:
+        entity:
+          filter:
+            - domain: scene
+    breathing_script:
+      name: Breathing light script
+      selector:
+        entity:
+          filter:
+            - domain: script
+    hall_light:
+      name: Hall light
+      selector:
+        entity:
+          filter:
+            - domain: light
+    entrance_sensor:
+      name: Entrance door sensor
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    entrance_lock:
+      name: Entrance lock
+      selector:
+        entity:
+          filter:
+            - domain: lock
+    alarm_panel:
+      name: Alarm
+      selector:
+        entity:
+          filter:
+            - domain: alarm_control_panel
+    notification_action:
+      name: Notification action
+      description: Enter the action ID of the mobile push notification service.
+      selector:
+        text:
+
+mode: single
+
+variables:
+  away_mode: !input away_mode
+  entrance_lock: !input entrance_lock
+
+sequence:
+  - variables:
+      was_away: "{{ is_state(away_mode, 'on') }}"
+  - action: input_boolean.turn_on
+    target:
+      entity_id: !input departure_pending
+  - action: input_boolean.turn_on
+    target:
+      entity_id: !input away_mode
+  - parallel:
+      - sequence:
+          - action: scene.turn_on
+            target:
+              entity_id: !input all_lights_off_scene
+            continue_on_error: true
+          - condition: state
+            entity_id: !input departure_pending
+            state: "on"
+          - action: script.turn_on
+            target:
+              entity_id: !input breathing_script
+      - sequence:
+          - wait_for_trigger:
+              - trigger: state
+                entity_id: !input entrance_sensor
+                from: "on"
+                to: "off"
+            timeout:
+              minutes: 1
+            continue_on_timeout: true
+          - action: script.turn_off
+            target:
+              entity_id: !input breathing_script
+            continue_on_error: true
+          - action: light.turn_off
+            target:
+              entity_id: !input hall_light
+            continue_on_error: true
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input departure_pending
+          - if:
+              - condition: template
+                value_template: "{{ not wait.completed }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ not was_away }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: !input away_mode
+              - action: !input notification_action
+                data:
+                  title: Leaving the house
+                  message: The entrance door did not close within one minute. Automatic locking and Techson arming were cancelled.
+              - stop: No entrance-door close was detected.
+          - delay:
+              seconds: 2
+          - condition: state
+            entity_id: !input entrance_sensor
+            state: "off"
+          - condition: state
+            entity_id: !input away_mode
+            state: "on"
+          - action: lock.lock
+            target:
+              entity_id: !input entrance_lock
+            continue_on_error: true
+          - wait_template: "{{ is_state(entrance_lock, 'locked') }}"
+            timeout:
+              seconds: 15
+            continue_on_timeout: true
+          - if:
+              - condition: not
+                conditions:
+                  - condition: state
+                    entity_id: !input entrance_lock
+                    state: locked
+            then:
+              - action: !input notification_action
+                data:
+                  title: Leaving the house
+                  message: Home Assistant could not confirm that the entrance door locked. Techson was not armed.
+              - stop: The entrance lock did not confirm locked.
+          - alias: Cancel arming if the entrance opens during the countdown
+            wait_for_trigger:
+              - trigger: state
+                entity_id: !input entrance_sensor
+                to: "on"
+            timeout:
+              minutes: 5
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ wait.completed }}"
+            then:
+              - stop: The entrance opened again. Techson arming was cancelled.
+          - condition: state
+            entity_id: !input away_mode
+            state: "on"
+          - condition: state
+            entity_id: !input entrance_sensor
+            state: "off"
+          - condition: state
+            entity_id: !input entrance_lock
+            state: locked
+          - action: alarm_control_panel.alarm_arm_away
+            target:
+              entity_id: !input alarm_panel
