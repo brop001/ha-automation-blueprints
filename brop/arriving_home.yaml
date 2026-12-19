@@ -1,0 +1,119 @@
+blueprint:
+  name: Arriving Home
+  description: Clear Away mode, cancel departure, disarm the alarm, and turn on selected
+    lights and outlets when the entrance opens.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/arriving_home.yaml
+  input:
+    entrance_sensor:
+      name: Entrance door sensor
+      selector:
+        entity:
+          filter:
+          - domain: binary_sensor
+    away_mode:
+      name: Away Mode helper
+      selector:
+        entity:
+          filter:
+          - domain: input_boolean
+    departure_pending:
+      name: Departure Pending helper
+      selector:
+        entity:
+          filter:
+          - domain: input_boolean
+    departure_script:
+      name: Leaving the House script
+      selector:
+        entity:
+          filter:
+          - domain: script
+    breathing_script:
+      name: Departure Hall Breathing script
+      selector:
+        entity:
+          filter:
+          - domain: script
+    alarm_panel:
+      name: Alarm
+      selector:
+        entity:
+          filter:
+          - domain: alarm_control_panel
+    arrival_lights:
+      name: Lights to turn on
+      description: Choose the lights that should turn on when you arrive. Leave empty
+        to skip lights.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+          - domain: light
+    arrival_outlets:
+      name: Outlets to turn on
+      description: Choose the smart outlets or switches that should turn on when you
+        arrive. Leave empty to skip outlets.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+          - domain: switch
+mode: single
+variables:
+  arrival_lights: !input arrival_lights
+  arrival_outlets: !input arrival_outlets
+triggers:
+- trigger: state
+  entity_id: !input entrance_sensor
+  from: 'off'
+  to: 'on'
+  id: entrance_opened
+conditions:
+- condition: state
+  entity_id: !input away_mode
+  state: 'on'
+- condition: or
+  conditions:
+  - condition: state
+    entity_id: !input departure_pending
+    state: 'off'
+  - condition: state
+    entity_id: !input departure_script
+    state: 'off'
+actions:
+- action: input_boolean.turn_off
+  target:
+    entity_id: !input away_mode
+- action: script.turn_off
+  target:
+    entity_id:
+    - !input departure_script
+    - !input breathing_script
+  continue_on_error: true
+- action: input_boolean.turn_off
+  target:
+    entity_id: !input departure_pending
+- action: alarm_control_panel.alarm_disarm
+  target:
+    entity_id: !input alarm_panel
+  continue_on_error: true
+- alias: Turn on selected lights
+  if:
+  - condition: template
+    value_template: '{{ arrival_lights | length > 0 }}'
+  then:
+  - action: light.turn_on
+    target:
+      entity_id: !input arrival_lights
+    continue_on_error: true
+- alias: Turn on selected outlets
+  if:
+  - condition: template
+    value_template: '{{ arrival_outlets | length > 0 }}'
+  then:
+  - action: switch.turn_on
+    target:
+      entity_id: !input arrival_outlets
