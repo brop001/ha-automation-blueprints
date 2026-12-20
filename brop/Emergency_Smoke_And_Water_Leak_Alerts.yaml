@@ -1,0 +1,87 @@
+blueprint:
+  name: Emergency Smoke and Water Leak Alerts
+  description: >
+    Send high-priority Android Companion App alerts to selected phones
+    immediately when a smoke or water leak detector becomes active.
+    Include the detector name and area. Active alarms are also reported
+    after Home Assistant starts. Select mobile app notification entities
+    whose object IDs match their notify.mobile_app_* action names.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/Emergency_Smoke_And_Water_Leak_Alerts.yaml
+  input:
+    detectors:
+      name: Smoke and water leak detectors
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: binary_sensor
+              device_class: smoke
+            - domain: binary_sensor
+              device_class: moisture
+    recipients:
+      name: Phones to notify
+      description: >
+        Choose one or more Android Companion App notify entities. The
+        corresponding notify.mobile_app_* action must use the same object ID.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+              integration: mobile_app
+
+mode: parallel
+max: 50
+
+variables:
+  detectors: !input detectors
+  recipients: !input recipients
+
+triggers:
+  # Also catches an alarm that first appears after an unknown/unavailable state.
+  - trigger: state
+    entity_id: !input detectors
+    to: "on"
+    id: detected
+  - trigger: homeassistant
+    event: start
+    id: startup
+
+actions:
+  - variables:
+      active_detectors: >-
+        {% if trigger.id == 'detected' %}
+          {{ [trigger.entity_id] }}
+        {% elif trigger.id == 'startup' %}
+          {{ expand(detectors) | selectattr('state','eq','on')
+             | map(attribute='entity_id') | list }}
+        {% else %}
+          {{ [] }}
+        {% endif %}
+  - repeat:
+      for_each: "{{ active_detectors }}"
+      sequence:
+        - variables:
+            detector: "{{ repeat.item }}"
+            detector_name: "{{ state_attr(repeat.item,'friendly_name') or repeat.item }}"
+            detector_area: "{{ area_name(repeat.item) or 'Unknown area' }}"
+            is_smoke: "{{ state_attr(repeat.item,'device_class') == 'smoke' }}"
+        - variables:
+            alert_title: "{{ 'SMOKE DETECTED' if is_smoke else 'WATER LEAK DETECTED' }}"
+            alert_message: >-
+              {{ detector_name }} ({{ detector_area }}). Immediate action required.
+              {% if is_smoke %} Move to safety.{% endif %}
+        - repeat:
+            for_each: "{{ recipients }}"
+            sequence:
+              - action: "{{ 'notify.mobile_app_' ~ repeat.item.split('.')[1] }}"
+                continue_on_error: true
+                data:
+                  title: "{{ alert_title }}"
+                  message: "{{ alert_message }}"
+                  data:
+                    priority: high
+                    ttl: 0
+                    channel: alarm_stream
+                    tag: "{{ 'emergency_' ~ detector }}"
