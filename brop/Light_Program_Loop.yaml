@@ -1,0 +1,179 @@
+blueprint:
+  name: Light Program Loop
+  description: >-
+    Cycles through the light's current effect list, excluding the off entry.
+    A dashboard boolean enables cycling and a number helper sets the seconds
+    per program. Turning the light off pauses cycling. Use a dedicated timer
+    helper with restore enabled for each instance.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/Light_Program_Loop.yaml
+  input:
+    tree_light:
+      name: Light
+      description: Light that exposes its programs through the effect_list attribute.
+      selector:
+        entity:
+          filter:
+            - domain: light
+    loop_enabled:
+      name: Loop programs
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    program_duration:
+      name: Time per program
+      description: Number helper in seconds, with a minimum of five seconds.
+      selector:
+        entity:
+          filter:
+            - domain: input_number
+    program_timer:
+      name: Program timer
+      description: Dedicated timer helper with Restore state enabled.
+      selector:
+        entity:
+          filter:
+            - domain: timer
+
+mode: queued
+max: 10
+
+variables:
+  light_entity: !input tree_light
+  duration_entity: !input program_duration
+
+triggers:
+  - trigger: state
+    entity_id: !input loop_enabled
+    to: "on"
+    id: enabled
+  - trigger: state
+    entity_id: !input loop_enabled
+    to:
+      - "off"
+      - unknown
+      - unavailable
+    id: disabled
+  - trigger: state
+    entity_id: !input tree_light
+    to: "on"
+    id: light_on
+  - trigger: state
+    entity_id: !input tree_light
+    to:
+      - "off"
+      - unknown
+      - unavailable
+    id: light_off
+  - trigger: state
+    entity_id: !input program_duration
+    to: null
+    id: duration_changed
+  - trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: !input program_timer
+    id: advance
+  - trigger: homeassistant
+    event: start
+    id: startup
+  - trigger: event
+    event_type: automation_reloaded
+    id: reload
+
+actions:
+  - if:
+      - condition: or
+        conditions:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: !input loop_enabled
+                state: "on"
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: !input tree_light
+                state: "on"
+    then:
+      - if:
+          - condition: state
+            entity_id: !input program_timer
+            state:
+              - active
+              - paused
+        then:
+          - action: timer.cancel
+            target:
+              entity_id: !input program_timer
+      - stop: Loop disabled or light off
+
+  - choose:
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: trigger
+                id:
+                  - enabled
+                  - light_on
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: advance
+                  - condition: state
+                    entity_id: !input program_timer
+                    state: idle
+        sequence:
+          - variables:
+              programs: "{{ (state_attr(light_entity, 'effect_list') or []) | reject('equalto', 'off') | list }}"
+              current_program: "{{ state_attr(light_entity, 'effect') }}"
+          - if:
+              - condition: template
+                value_template: "{{ programs | length > 0 }}"
+            then:
+              - variables:
+                  next_program: >-
+                    {{ programs[(programs.index(current_program) + 1) % (programs | length)]
+                       if current_program in programs else programs[0] }}
+              - condition: state
+                entity_id: !input loop_enabled
+                state: "on"
+              - condition: state
+                entity_id: !input tree_light
+                state: "on"
+              - action: light.turn_on
+                target:
+                  entity_id: !input tree_light
+                data:
+                  effect: "{{ next_program }}"
+                continue_on_error: true
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: trigger
+                id: duration_changed
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id:
+                      - startup
+                      - reload
+                  - condition: state
+                    entity_id: !input program_timer
+                    state: idle
+        sequence: []
+    default:
+      - stop: Timer already active or no advance needed
+
+  - condition: state
+    entity_id: !input loop_enabled
+    state: "on"
+  - condition: state
+    entity_id: !input tree_light
+    state: "on"
+  - action: timer.start
+    target:
+      entity_id: !input program_timer
+    data:
+      duration: "{{ [5, states(duration_entity) | int(60)] | max }}"
