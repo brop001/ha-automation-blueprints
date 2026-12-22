@@ -1,0 +1,211 @@
+blueprint:
+  name: Bambu Print Completion and Fan
+  description: >
+    Notify when a Bambu printer finishes, run the exhaust fan during
+    permitted hours, and send a separate pickup notification once the
+    bed cools to the configured temperature. A timer helper controls the
+    fan runtime and a toggle helper tracks the pending pickup alert.
+    Set the timer helper's duration to five minutes and enable restoration.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/Bambu_Print_Completion_And_Fan.yaml
+  input:
+    print_status:
+      name: Bambu print status sensor
+      description: Bambu Lab integration status sensor (running, finish, idle, etc.).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    bed_temperature:
+      name: Bed temperature sensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: temperature
+    task_name:
+      name: Print job name sensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    fan:
+      name: Exhaust fan
+      selector:
+        entity:
+          filter:
+            - domain: fan
+    fan_timer:
+      name: Fan run-on timer
+      description: Use a dedicated timer helper with a five-minute duration and restoration enabled.
+      selector:
+        entity:
+          filter:
+            - domain: timer
+    pickup_pending:
+      name: Pickup pending toggle
+      description: Use a dedicated input boolean helper to remember whether a pickup alert is due.
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    notification_action:
+      name: Phone notification action
+      description: Enter the corresponding notify.mobile_app_* action.
+      selector:
+        text:
+    fan_allowed_after:
+      name: Fan allowed from
+      default: "07:00:00"
+      selector:
+        time:
+    fan_allowed_before:
+      name: Fan allowed until
+      default: "21:00:00"
+      selector:
+        time:
+    pickup_temperature:
+      name: Pickup bed temperature
+      description: Send the pickup notification once the bed reaches this temperature or lower.
+      default: 35
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "°C"
+          mode: box
+
+mode: queued
+max: 10
+
+trigger_variables:
+  printer_status: !input print_status
+  bed_sensor: !input bed_temperature
+  pending_helper: !input pickup_pending
+  pickup_limit: !input pickup_temperature
+
+variables:
+  printer_status: !input print_status
+  bed_sensor: !input bed_temperature
+  pending_helper: !input pickup_pending
+  pickup_limit: !input pickup_temperature
+  job_sensor: !input task_name
+
+triggers:
+  - trigger: state
+    entity_id: !input print_status
+    from: ["running", "pause"]
+    to: finish
+    id: print_completed
+
+  - trigger: template
+    value_template: >-
+      {% set temperature = states(bed_sensor) | float(none) %}
+      {{ is_state(pending_helper, 'on') and states(printer_status) in ['finish','idle']
+         and temperature is not none and temperature <= pickup_limit }}
+    id: pickup_ready
+
+  - trigger: state
+    entity_id: !input print_status
+    to: ["init", "prepare", "running", "slicing", "pause"]
+    id: new_print
+
+  - trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: !input fan_timer
+    id: fan_timer_finished
+
+  - trigger: homeassistant
+    event: start
+    id: startup
+
+actions:
+  - if:
+      - condition: trigger
+        id: startup
+      - condition: state
+        entity_id: !input fan_timer
+        state: active
+    then:
+      - action: fan.turn_on
+        target:
+          entity_id: !input fan
+        continue_on_error: true
+
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: print_completed
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input pickup_pending
+          - action: !input notification_action
+            continue_on_error: true
+            data:
+              title: 3D print completed
+              message: >-
+                {{ states(job_sensor) if has_value(job_sensor) else 'Your 3D print' }}
+                has finished. I will let you know when the bed cools to {{ pickup_limit }} °C.
+          - if:
+              - condition: time
+                after: !input fan_allowed_after
+                before: !input fan_allowed_before
+            then:
+              - action: timer.start
+                target:
+                  entity_id: !input fan_timer
+              - action: fan.turn_on
+                target:
+                  entity_id: !input fan
+
+      - conditions:
+          - condition: trigger
+            id: ["pickup_ready", "startup"]
+          - condition: state
+            entity_id: !input pickup_pending
+            state: "on"
+          - condition: state
+            entity_id: !input print_status
+            state: ["finish", "idle"]
+          - condition: template
+            value_template: >-
+              {% set temperature = states(bed_sensor) | float(none) %}
+              {{ temperature is not none and temperature <= pickup_limit }}
+        sequence:
+          - action: !input notification_action
+            data:
+              title: 3D print ready for pickup
+              message: >-
+                {{ states(job_sensor) if has_value(job_sensor) else 'Your 3D print' }}
+                can be picked up. The bed has cooled to {{ states(bed_sensor) }} °C.
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input pickup_pending
+
+      - conditions:
+          - condition: trigger
+            id: new_print
+          - condition: state
+            entity_id: !input pickup_pending
+            state: "on"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input pickup_pending
+
+      - conditions:
+          - condition: trigger
+            id: fan_timer_finished
+          - condition: state
+            entity_id: !input fan_timer
+            state: idle
+          - condition: state
+            entity_id: !input fan
+            state: "on"
+        sequence:
+          - action: fan.turn_off
+            target:
+              entity_id: !input fan
