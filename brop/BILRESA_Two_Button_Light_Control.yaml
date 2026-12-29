@@ -1,0 +1,168 @@
+blueprint:
+  name: IKEA BILRESA Two-Button Light Control
+  description: >-
+    Controls a dimmable light with an IKEA BILRESA dual-button remote paired
+    through Matter. Single presses turn the light on and off, holds adjust
+    brightness until release, and double presses cycle through the light's
+    available effects in opposite directions. Holding or double pressing
+    only changes a light that is already on.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/BILRESA_Two_Button_Light_Control.yaml
+  homeassistant:
+    min_version: "2026.12.0"
+  input:
+    button_1:
+      name: Button 1
+      description: Native Matter event entity for the first button.
+      selector:
+        entity:
+          filter:
+            - domain: event
+              integration: matter
+    button_2:
+      name: Button 2
+      description: Native Matter event entity for the second button.
+      selector:
+        entity:
+          filter:
+            - domain: event
+              integration: matter
+    controlled_light:
+      name: Light
+      description: Dimmable light that exposes its programs as effects.
+      selector:
+        entity:
+          filter:
+            - domain: light
+
+mode: restart
+
+variables:
+  light_entity: !input controlled_light
+
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: !input button_1
+    options:
+      event_type:
+        - multi_press_1
+    id: button_1_single
+  - trigger: event.received
+    target:
+      entity_id: !input button_1
+    options:
+      event_type:
+        - long_press
+    id: button_1_hold
+  - trigger: event.received
+    target:
+      entity_id: !input button_1
+    options:
+      event_type:
+        - multi_press_2
+    id: button_1_double
+  - trigger: event.received
+    target:
+      entity_id: !input button_1
+    options:
+      event_type:
+        - long_release
+    id: button_1_release
+  - trigger: event.received
+    target:
+      entity_id: !input button_2
+    options:
+      event_type:
+        - multi_press_1
+    id: button_2_single
+  - trigger: event.received
+    target:
+      entity_id: !input button_2
+    options:
+      event_type:
+        - long_press
+    id: button_2_hold
+  - trigger: event.received
+    target:
+      entity_id: !input button_2
+    options:
+      event_type:
+        - multi_press_2
+    id: button_2_double
+  - trigger: event.received
+    target:
+      entity_id: !input button_2
+    options:
+      event_type:
+        - long_release
+    id: button_2_release
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: button_1_single
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: !input controlled_light
+      - conditions:
+          - condition: trigger
+            id: button_2_single
+        sequence:
+          - action: light.turn_off
+            target:
+              entity_id: !input controlled_light
+      - conditions:
+          - condition: trigger
+            id:
+              - button_1_hold
+              - button_2_hold
+        sequence:
+          - variables:
+              step: "{{ 26 if trigger.id == 'button_1_hold' else -26 }}"
+          # The release trigger restarts the automation and stops dimming.
+          - repeat:
+              count: 10
+              sequence:
+                - condition: state
+                  entity_id: !input controlled_light
+                  state: "on"
+                - variables:
+                    current_brightness: "{{ state_attr(light_entity, 'brightness') | int(0) }}"
+                    next_brightness: "{{ [[current_brightness + step, 1] | max, 255] | min }}"
+                - if:
+                    - condition: template
+                      value_template: "{{ current_brightness == 0 or current_brightness == next_brightness }}"
+                  then:
+                    - stop: Brightness unavailable or limit reached
+                - action: light.turn_on
+                  target:
+                    entity_id: !input controlled_light
+                  data:
+                    brightness: "{{ next_brightness }}"
+                - delay:
+                    milliseconds: 500
+      - conditions:
+          - condition: trigger
+            id:
+              - button_1_double
+              - button_2_double
+          - condition: state
+            entity_id: !input controlled_light
+            state: "on"
+        sequence:
+          - variables:
+              programs: "{{ (state_attr(light_entity, 'effect_list') or []) | reject('equalto', 'off') | list }}"
+              current_program: "{{ state_attr(light_entity, 'effect') }}"
+              direction: "{{ 1 if trigger.id == 'button_1_double' else -1 }}"
+          - condition: template
+            value_template: "{{ programs | length > 0 }}"
+          - action: light.turn_on
+            target:
+              entity_id: !input controlled_light
+            data:
+              effect: >-
+                {{ programs[(programs.index(current_program) + direction) % (programs | length)]
+                   if current_program in programs else (programs | first if direction == 1 else programs | last) }}
