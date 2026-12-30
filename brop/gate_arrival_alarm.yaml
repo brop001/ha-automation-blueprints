@@ -1,0 +1,97 @@
+blueprint:
+  name: Gate Arrival Alarm
+  description: >
+    Disarm an armed Away alarm when the gate starts opening. If the entrance
+    stays closed for four minutes and the household is still away, rearm the
+    alarm and send a suspicious activity warning.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/gate_arrival_alarm.yaml
+  input:
+    gate:
+      name: Gate
+      selector:
+        entity:
+          filter:
+            - domain: cover
+    entrance_sensor:
+      name: Entrance door sensor
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    away_mode:
+      name: Away mode helper
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    alarm_panel:
+      name: Alarm panel
+      selector:
+        entity:
+          filter:
+            - domain: alarm_control_panel
+    notify_targets:
+      name: Push notification recipients
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input gate
+    to: opening
+
+conditions:
+  - condition: state
+    entity_id: !input away_mode
+    state: "on"
+  - condition: state
+    entity_id: !input alarm_panel
+    state: armed_away
+  - condition: state
+    entity_id: !input entrance_sensor
+    state: "off"
+
+actions:
+  - alias: Disarm Techson for the arrival
+    action: alarm_control_panel.alarm_disarm
+    target:
+      entity_id: !input alarm_panel
+    continue_on_error: true
+  - alias: Allow four minutes to reach the entrance
+    wait_for_trigger:
+      - trigger: state
+        entity_id: !input entrance_sensor
+        to: "on"
+      - trigger: state
+        entity_id: !input away_mode
+        from: "on"
+    timeout:
+      minutes: 4
+    continue_on_timeout: true
+  - condition: template
+    value_template: "{{ not wait.completed }}"
+  - condition: state
+    entity_id: !input away_mode
+    state: "on"
+  - condition: state
+    entity_id: !input entrance_sensor
+    state: "off"
+  - alias: Rearm Techson after an unconfirmed arrival
+    action: alarm_control_panel.alarm_arm_away
+    target:
+      entity_id: !input alarm_panel
+    continue_on_error: true
+  - alias: Send a suspicious gate activity warning
+    action: notify.send_message
+    target:
+      entity_id: !input notify_targets
+    data:
+      title: "Gyanús kapunyitás"
+      message: "A kapu nyílni kezdett, de a bejárati ajtó négy percen belül nem nyílt ki."
