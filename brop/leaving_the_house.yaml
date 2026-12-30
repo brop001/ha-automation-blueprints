@@ -106,9 +106,6 @@ sequence:
             target:
               entity_id: !input hall_light
             continue_on_error: true
-          - action: input_boolean.turn_off
-            target:
-              entity_id: !input departure_pending
           - if:
               - condition: template
                 value_template: "{{ not wait.completed }}"
@@ -120,11 +117,17 @@ sequence:
                   - action: input_boolean.turn_off
                     target:
                       entity_id: !input away_mode
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: !input departure_pending
               - action: !input notification_action
                 data:
                   title: Leaving the house
                   message: The entrance door did not close within one minute. Automatic locking and Techson arming were cancelled.
               - stop: No entrance-door close was detected.
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input departure_pending
           - delay:
               seconds: 2
           - condition: state
