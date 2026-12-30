@@ -164,15 +164,47 @@ actions:
                     - condition: template
                       value_template: "{{ active_lights | length > 0 }}"
                   then:
-                    - action: scene.create
-                      data:
-                        scene_id: "{{ scene_id }}"
-                        snapshot_entities: "{{ active_lights }}"
+                    # Off bulbs do not expose their remembered color in Home Assistant.
+                    # Wake them without changing color or brightness, then snapshot them.
+                    - variables:
+                        originally_off: >-
+                          {{ expand(active_lights) | selectattr('state', 'eq', 'off')
+                             | map(attribute='entity_id') | list }}
+                    - if:
+                        - condition: template
+                          value_template: "{{ originally_off | length > 0 }}"
+                      then:
+                        - action: light.turn_on
+                          target:
+                            entity_id: "{{ originally_off }}"
+                          continue_on_error: true
+                        - wait_template: >-
+                            {{ expand(originally_off) | selectattr('state', 'eq', 'on')
+                               | rejectattr('attributes.color_mode', 'undefined')
+                               | rejectattr('attributes.color_mode', 'none') | list | length
+                               == originally_off | length }}
+                          timeout:
+                            seconds: 3
+                    - variables:
+                        captured_lights: >-
+                          {{ expand(active_lights) | selectattr('state', 'eq', 'on')
+                             | rejectattr('attributes.color_mode', 'undefined')
+                             | rejectattr('attributes.color_mode', 'none')
+                             | map(attribute='entity_id') | list }}
+                    - if:
+                        - condition: template
+                          value_template: "{{ captured_lights | length > 0 }}"
+                      then:
+                        - action: scene.create
+                          data:
+                            scene_id: "{{ scene_id }}"
+                            snapshot_entities: "{{ captured_lights }}"
                     - repeat:
                         while:
                           - condition: template
                             value_template: >-
-                              {{ states(gate_cover) in ['opening', 'open', 'closing', 'unknown']
+                              {{ captured_lights | length > 0
+                                 and states(gate_cover) in ['opening', 'open', 'closing', 'unknown']
                                  and (not is_state(sleep_entity, 'off')) == current_sleep }}
                         sequence:
                           - repeat:
@@ -186,7 +218,7 @@ actions:
                                   then:
                                     - action: light.turn_on
                                       target:
-                                        entity_id: "{{ active_lights }}"
+                                        entity_id: "{{ captured_lights }}"
                                       data:
                                         rgb_color: !input indicator_color
                                         brightness_pct: "{{ repeat.item }}"
@@ -197,14 +229,43 @@ actions:
                                            or (not is_state(sleep_entity, 'off')) != current_sleep }}
                                       timeout:
                                         seconds: !input fade_seconds
-                    - action: scene.turn_on
-                      target:
-                        entity_id: "{{ 'scene.' ~ scene_id }}"
-                      continue_on_error: true
-                    - action: scene.delete
-                      target:
-                        entity_id: "{{ 'scene.' ~ scene_id }}"
-                      continue_on_error: true
+                    - if:
+                        - condition: template
+                          value_template: "{{ captured_lights | length > 0 }}"
+                      then:
+                        - action: scene.turn_on
+                          target:
+                            entity_id: "{{ 'scene.' ~ scene_id }}"
+                          data:
+                            transition: 0
+                          continue_on_error: true
+                        - action: scene.delete
+                          target:
+                            entity_id: "{{ 'scene.' ~ scene_id }}"
+                          continue_on_error: true
+                    - if:
+                        - condition: template
+                          value_template: "{{ originally_off | length > 0 }}"
+                      then:
+                        # Give the bulbs time to apply their restored settings before power-off.
+                        - delay:
+                            milliseconds: 750
+                        - action: light.turn_off
+                          target:
+                            entity_id: "{{ originally_off }}"
+                          data:
+                            transition: 0
+                          continue_on_error: true
+                    - if:
+                        - condition: template
+                          value_template: >-
+                            {{ captured_lights | length == 0
+                               and states(gate_cover) in ['opening', 'open', 'closing', 'unknown']
+                               and (not is_state(sleep_entity, 'off')) == current_sleep }}
+                      then:
+                        - wait_template: >-
+                            {{ states(gate_cover) in ['closed', 'unavailable']
+                               or (not is_state(sleep_entity, 'off')) != current_sleep }}
                   else:
                     - wait_template: >-
                         {{ states(gate_cover) in ['closed', 'unavailable']
