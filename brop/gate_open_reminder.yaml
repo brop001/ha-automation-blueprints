@@ -80,6 +80,13 @@ blueprint:
         entity:
           filter:
             - domain: tts
+    announcement_message:
+      name: Spoken announcement message
+      description: Text spoken by the media player when the gate starts opening and sleep mode is off.
+      default: "Nyílik a kapu. Kérlek, ne felejtsd el bezárni."
+      selector:
+        text:
+          multiline: true
     announcement_volume:
       name: Announcement volume
       description: Volume on a 0 to 10 scale. The default of 4 is 40 percent.
@@ -138,7 +145,7 @@ actions:
             data:
               media_player_entity_id: !input announcement_player
               language: hu-HU
-              message: Nyílik a kapu. Kérlek, ne felejtsd el bezárni.
+              message: !input announcement_message
               cache: true
             continue_on_error: true
 
