@@ -2,6 +2,7 @@ blueprint:
   name: Arriving Home
   description: Clear Away mode, cancel departure, disarm the alarm, and turn on selected
     lights and outlets when the entrance opens. Optionally manage schedules and fans when Away mode changes.
+    Warn about open windows and doors at departure and send sensor alerts while away.
   domain: automation
   source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/arriving_home.yaml
   input:
@@ -79,6 +80,46 @@ blueprint:
           multiple: true
           filter:
           - domain: fan
+    opening_sensors:
+      name: Window and door sensors
+      description: Checked at departure and monitored while away. The entrance is skipped during the departure check.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+          - domain: binary_sensor
+    motion_sensors:
+      name: Motion and occupancy sensors
+      description: Monitored while away once departure is complete.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+          - domain: binary_sensor
+    departure_speaker:
+      name: Departure announcement speakers
+      description: Select speakers for the Hungarian warning.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+          - domain: media_player
+    departure_tts:
+      name: Departure text-to-speech provider
+      default: ""
+      selector:
+        entity:
+          filter:
+          - domain: tts
+    away_notification_action:
+      name: Away sensor push notification action
+      description: Enter the mobile push notification action ID.
+      default: persistent_notification.create
+      selector:
+        text:
 mode: queued
 max: 10
 variables:
@@ -86,7 +127,31 @@ variables:
   arrival_outlets: !input arrival_outlets
   away_schedules: !input away_schedules
   away_fans: !input away_fans
+  entrance_sensor: !input entrance_sensor
+  opening_sensors: !input opening_sensors
+  motion_sensors: !input motion_sensors
+  departure_speaker: !input departure_speaker
+  departure_tts: !input departure_tts
+  away_notification_action: !input away_notification_action
 triggers:
+- trigger: state
+  entity_id: !input departure_pending
+  from: 'off'
+  to: 'on'
+  id: departure_started
+- trigger: state
+  entity_id: !input departure_pending
+  from: 'on'
+  to: 'off'
+  id: departure_finished
+- trigger: state
+  entity_id: !input opening_sensors
+  to: 'on'
+  id: contact_detected
+- trigger: state
+  entity_id: !input motion_sensors
+  to: 'on'
+  id: motion_detected
 - trigger: state
   entity_id: !input entrance_sensor
   from: 'off'
@@ -105,7 +170,24 @@ conditions:
 - condition: or
   conditions:
   - condition: trigger
-    id: away_changed
+    id:
+    - away_changed
+    - departure_started
+  - condition: and
+    conditions:
+    - condition: trigger
+      id:
+      - departure_finished
+      - contact_detected
+      - motion_detected
+    - condition: state
+      entity_id: !input away_mode
+      state: 'on'
+    - condition: state
+      entity_id: !input departure_pending
+      state: 'off'
+    - condition: template
+      value_template: "{{ trigger.id != 'contact_detected' or trigger.entity_id != entrance_sensor }}"
   - condition: and
     conditions:
     - condition: trigger
@@ -123,6 +205,67 @@ conditions:
         state: 'off'
 actions:
 - choose:
+  - alias: Announce any windows or doors left open
+    conditions:
+    - condition: trigger
+      id: departure_started
+    - condition: template
+      value_template: >-
+        {{ departure_speaker and departure_tts and
+           (expand(opening_sensors) | rejectattr('entity_id', 'eq', entrance_sensor)
+            | selectattr('state', 'eq', 'on') | list | count > 0) }}
+    sequence:
+    - repeat:
+        for_each: "{{ departure_speaker }}"
+        sequence:
+        - action: tts.speak
+          target:
+            entity_id: "{{ departure_tts }}"
+          data:
+            media_player_entity_id: "{{ repeat.item }}"
+            language: hu-HU
+            message: "Figyelem! Egy ablak vagy ajtó még nyitva van."
+          continue_on_error: true
+  - alias: Send a push when a monitored sensor activates while away
+    conditions:
+    - condition: trigger
+      id:
+      - contact_detected
+      - motion_detected
+    - condition: template
+      value_template: "{{ away_notification_action != '' }}"
+    sequence:
+    - action: !input away_notification_action
+      data:
+        title: "Riasztás távollét alatt"
+        message: >-
+          {{ 'Mozgás vagy jelenlét észlelve' if trigger.id == 'motion_detected'
+             else 'Ajtó vagy ablak kinyílt' }}: {{ trigger.to_state.name }}.
+      continue_on_error: true
+  - alias: Check for active sensors once the entrance closes
+    conditions:
+    - condition: trigger
+      id: departure_finished
+    - condition: state
+      entity_id: !input entrance_sensor
+      state: 'off'
+    sequence:
+    - &alert_active_sensors
+      alias: Send one push listing sensors that are already active
+      variables:
+        active_sensors: >-
+          {{ expand(opening_sensors + motion_sensors) | selectattr('state', 'eq', 'on')
+             | map(attribute='name') | list }}
+    - &push_active_sensors
+      if:
+      - condition: template
+        value_template: "{{ away_notification_action != '' and active_sensors | count > 0 }}"
+      then:
+      - action: !input away_notification_action
+        data:
+          title: "Riasztás távollét alatt"
+          message: "Nyitott ajtó, ablak vagy aktív mozgásérzékelő: {{ active_sensors | join(', ') }}."
+        continue_on_error: true
   - alias: Handle arrival through the entrance
     conditions:
     - condition: trigger
@@ -147,6 +290,16 @@ actions:
         target:
           entity_id: !input alarm_panel
         continue_on_error: true
+      - alias: Alert if the monitored entrance door opens while away
+        if:
+        - condition: template
+          value_template: "{{ entrance_sensor in opening_sensors and away_notification_action != '' }}"
+        then:
+        - action: !input away_notification_action
+          data:
+            title: "Riasztás távollét alatt"
+            message: "A bejárati ajtó kinyílt."
+          continue_on_error: true
       - alias: Turn on selected lights
         if:
         - condition: template
@@ -172,6 +325,13 @@ actions:
       entity_id: !input away_mode
       state: 'on'
     sequence:
+    - if:
+      - condition: state
+        entity_id: !input departure_pending
+        state: 'off'
+      then:
+      - *alert_active_sensors
+      - *push_active_sensors
     - if:
       - condition: template
         value_template: '{{ away_schedules | length > 0 }}'
