@@ -1,0 +1,126 @@
+blueprint:
+  name: Gate Open Reminder
+  description: >-
+    Sends a push alert when the gate leaves its fully closed position. Selected
+    color bulbs breathe until the gate closes, then return to their previous settings.
+  domain: automation
+  source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/gate_open_reminder.yaml
+  input:
+    closed_sensor:
+      name: Fully closed position sensor
+      description: Choose the binary sensor that changes state when the gate leaves the closed position.
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    closed_state:
+      name: Sensor state when the gate is fully closed
+      default: "off"
+      selector:
+        select:
+          options:
+            - "off"
+            - "on"
+    notify_targets:
+      name: Push recipients
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    indicator_lights:
+      name: Zigbee color bulbs
+      description: Select color bulbs that support smooth brightness transitions. Leave blank for push alerts only.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+              integration: mqtt
+            - domain: light
+              integration: zha
+    indicator_color:
+      name: Reminder color
+      default: [255, 160, 0]
+      selector:
+        color_rgb:
+    fade_seconds:
+      name: Fade time
+      description: Time in seconds for each fade up or down. A full cycle takes twice this value.
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 15
+          step: 1
+          mode: box
+          unit_of_measurement: s
+
+mode: queued
+max: 5
+
+variables:
+  gate_sensor: !input closed_sensor
+  gate_closed_state: !input closed_state
+  lights: !input indicator_lights
+  scene_id: "{{ this.entity_id.split('.')[1] ~ '_indicator_restore' }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input closed_sensor
+    from: !input closed_state
+    to:
+      - "on"
+      - "off"
+
+actions:
+  - action: notify.send_message
+    target:
+      entity_id: !input notify_targets
+    data:
+      title: Gate is opening
+      message: Please remember to close the gate.
+    continue_on_error: true
+
+  - condition: template
+    value_template: "{{ lights | length > 0 and is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+
+  - action: scene.create
+    data:
+      scene_id: "{{ scene_id }}"
+      snapshot_entities: !input indicator_lights
+
+  - repeat:
+      while:
+        - condition: template
+          value_template: "{{ is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+      sequence:
+        - repeat:
+            for_each:
+              - 65
+              - 15
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+                then:
+                  - action: light.turn_on
+                    target:
+                      entity_id: !input indicator_lights
+                    data:
+                      rgb_color: !input indicator_color
+                      brightness_pct: "{{ repeat.item }}"
+                      transition: !input fade_seconds
+                    continue_on_error: true
+                  - wait_template: "{{ not is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+                    timeout:
+                      seconds: !input fade_seconds
+
+  - action: scene.turn_on
+    target:
+      entity_id: "{{ 'scene.' ~ scene_id }}"
+    continue_on_error: true
+  - action: scene.delete
+    target:
+      entity_id: "{{ 'scene.' ~ scene_id }}"
