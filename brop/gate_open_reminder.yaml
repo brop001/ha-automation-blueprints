@@ -1,26 +1,18 @@
 blueprint:
   name: Gate Open Reminder
   description: >-
-    Sends a push alert when the gate leaves its fully closed position. Selected
+    Sends a push alert when the gate controller reports that the gate is opening. Selected
     color bulbs breathe until the gate closes, then return to their previous settings.
   domain: automation
   source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/gate_open_reminder.yaml
   input:
-    closed_sensor:
-      name: Fully closed position sensor
-      description: Choose the binary sensor that changes state when the gate leaves the closed position.
+    gate_cover:
+      name: Gate cover
+      description: Choose the gate controller cover that reports when the gate is opening or closed.
       selector:
         entity:
           filter:
-            - domain: binary_sensor
-    closed_state:
-      name: Sensor state when the gate is fully closed
-      default: "off"
-      selector:
-        select:
-          options:
-            - "off"
-            - "on"
+            - domain: cover
     notify_targets:
       name: Push recipients
       selector:
@@ -61,18 +53,17 @@ mode: queued
 max: 5
 
 variables:
-  gate_sensor: !input closed_sensor
-  gate_closed_state: !input closed_state
+  gate_cover: !input gate_cover
   lights: !input indicator_lights
   scene_id: "{{ this.entity_id.split('.')[1] ~ '_indicator_restore' }}"
 
 triggers:
   - trigger: state
-    entity_id: !input closed_sensor
-    from: !input closed_state
+    entity_id: !input gate_cover
+    from: closed
     to:
-      - "on"
-      - "off"
+      - opening
+      - open
 
 actions:
   - action: notify.send_message
@@ -84,17 +75,19 @@ actions:
     continue_on_error: true
 
   - condition: template
-    value_template: "{{ lights | length > 0 and is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+    value_template: "{{ lights | length > 0 and states(gate_cover) in ['opening', 'open', 'closing', 'unknown'] }}"
 
   - action: scene.create
     data:
       scene_id: "{{ scene_id }}"
       snapshot_entities: !input indicator_lights
 
+  # myGate can report unknown at the open end stop. Keep the indicator
+  # active after a confirmed opening until closure or loss of the device.
   - repeat:
       while:
         - condition: template
-          value_template: "{{ is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+          value_template: "{{ states(gate_cover) in ['opening', 'open', 'closing', 'unknown'] }}"
       sequence:
         - repeat:
             for_each:
@@ -103,7 +96,7 @@ actions:
             sequence:
               - if:
                   - condition: template
-                    value_template: "{{ is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+                    value_template: "{{ states(gate_cover) in ['opening', 'open', 'closing', 'unknown'] }}"
                 then:
                   - action: light.turn_on
                     target:
@@ -113,7 +106,7 @@ actions:
                       brightness_pct: "{{ repeat.item }}"
                       transition: !input fade_seconds
                     continue_on_error: true
-                  - wait_template: "{{ not is_state(gate_sensor, 'on' if gate_closed_state == 'off' else 'off') }}"
+                  - wait_template: "{{ states(gate_cover) in ['closed', 'unavailable'] }}"
                     timeout:
                       seconds: !input fade_seconds
 
