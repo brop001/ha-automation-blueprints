@@ -2,8 +2,8 @@ blueprint:
   name: Leaving the House
   description: >
     Set Away mode, activate an all-lights-off scene, signal departure with a
-    breathing light, lock the door after it closes, and arm the alarm after
-    the departure delay unless the entrance opens again.
+    breathing light, lock the entrance, then open the gate. Arm the alarm
+    when the gate closes again if the household is still away.
   domain: script
   source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/leaving_the_house.yaml
   input:
@@ -50,6 +50,13 @@ blueprint:
         entity:
           filter:
             - domain: lock
+    departure_gate:
+      name: Departure gate
+      description: Open this gate after the entrance locks and wait for it to close before arming.
+      selector:
+        entity:
+          filter:
+            - domain: cover
     alarm_panel:
       name: Alarm
       selector:
@@ -67,6 +74,8 @@ mode: single
 variables:
   away_mode: !input away_mode
   entrance_lock: !input entrance_lock
+  entrance_sensor: !input entrance_sensor
+  departure_gate: !input departure_gate
 
 sequence:
   - variables:
@@ -156,19 +165,48 @@ sequence:
                   title: Leaving the house
                   message: Home Assistant could not confirm that the entrance door locked. Techson was not armed.
               - stop: The entrance lock did not confirm locked.
-          - alias: Cancel arming if the entrance opens during the countdown
-            wait_for_trigger:
-              - trigger: state
-                entity_id: !input entrance_sensor
-                to: "on"
+          - condition: state
+            entity_id: !input away_mode
+            state: "on"
+          - condition: state
+            entity_id: !input entrance_sensor
+            state: "off"
+          - alias: Open the gate after the entrance lock confirms locked
+            action: cover.open_cover
+            target:
+              entity_id: !input departure_gate
+            continue_on_error: true
+          - alias: Confirm the gate starts opening before waiting for it to close
+            wait_template: >-
+              {{ states(departure_gate) in ['opening', 'open']
+                 or not is_state(away_mode, 'on')
+                 or not is_state(entrance_sensor, 'off') }}
             timeout:
-              minutes: 5
+              minutes: 1
             continue_on_timeout: true
+          - condition: state
+            entity_id: !input away_mode
+            state: "on"
+          - condition: state
+            entity_id: !input entrance_sensor
+            state: "off"
           - if:
               - condition: template
-                value_template: "{{ wait.completed }}"
+                value_template: "{{ not wait.completed }}"
             then:
-              - stop: The entrance opened again. Techson arming was cancelled.
+              - action: !input notification_action
+                data:
+                  title: Leaving the house
+                  message: The gate did not report opening within one minute. Techson was not armed.
+              - stop: The gate did not report opening.
+          - alias: Wait for the gate to close, or cancel if departure ends
+            wait_template: >-
+              {{ is_state(departure_gate, 'closed')
+                 or not is_state(away_mode, 'on')
+                 or not is_state(entrance_sensor, 'off') }}
+          - condition: state
+            entity_id: !input departure_gate
+            state: "closed"
           - condition: state
             entity_id: !input away_mode
             state: "on"
