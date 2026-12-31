@@ -4,6 +4,7 @@ blueprint:
     Sends a push alert when the gate controller reports that the gate is opening. Selected
     color bulbs breathe until the gate closes. Separate awake and sleep bulb lists
     are supported. A Hungarian announcement plays only while the household is awake.
+    If an Away helper is selected, gate openings trigger the reminder only while the household is home.
   domain: automation
   source_url: https://github.com/brop001/ha-automation-blueprints/blob/main/brop/gate_open_reminder.yaml
   input:
@@ -50,6 +51,14 @@ blueprint:
           mode: box
           unit_of_measurement: s
 
+    away_mode:
+      name: Household Away mode
+      description: When selected, the reminder only starts while this helper is off.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
     sleep_mode:
       name: Household sleep mode
       selector:
@@ -103,6 +112,7 @@ max: 5
 
 variables:
   gate_cover: !input gate_cover
+  away_entity: !input away_mode
   sleep_entity: !input sleep_mode
   awake_lights: !input indicator_lights
   sleep_lights: !input sleep_lights
@@ -117,7 +127,14 @@ triggers:
       - opening
       - open
 
+conditions:
+  - condition: template
+    value_template: "{{ not away_entity or is_state(away_entity, 'off') }}"
+
 actions:
+  - alias: Check Home mode again if this run was queued
+    condition: template
+    value_template: "{{ not away_entity or is_state(away_entity, 'off') }}"
   - parallel:
       - action: notify.send_message
         target:
